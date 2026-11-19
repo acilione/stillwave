@@ -15,7 +15,6 @@ import androidx.core.content.ContextCompat
 import app.stillwave.StillwaveApp
 import app.stillwave.data.MultitrackProject
 import app.stillwave.data.audibleTracks
-import app.stillwave.data.renderContent
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -76,7 +75,7 @@ object MultitrackLivePreview {
     }
     fun position(projectId: String): Position? = session?.takeIf { it.projectId == projectId }?.position()
 
-    private class Mix(val content: MultitrackProject, val readers: List<MultitrackRenderer.Reader>) : Closeable {
+    private class Mix(val readers: List<MultitrackRenderer.Reader>) : Closeable {
         override fun close() = readers.forEach { runCatching { it.close() } }
     }
 
@@ -91,7 +90,6 @@ object MultitrackLivePreview {
         @Volatile private var closed = false
         private val seekRequest = AtomicLong(-1)
         @Volatile private var heardFrame = 0L
-        @Volatile private var heardAt = 0L
         private val wake = Object()
         private val audio = app.getSystemService(AudioManager::class.java)
         private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -100,7 +98,8 @@ object MultitrackLivePreview {
         private val noisy = object : BroadcastReceiver() { override fun onReceive(context: Context, intent: Intent) = pause() }
 
         private val loader = scope.launch {
-            projects.distinctUntilChangedBy { it.renderContent() }.collectLatest { snapshot ->
+            // The audio thread applies track faders per block. Only clip edits need new readers.
+            projects.distinctUntilChangedBy { project -> project.tracks.map { it.copy(title = "") } }.collectLatest { snapshot ->
                 try {
                     val mix = open(snapshot)
                     if (closed) { mix.close(); return@collectLatest }
@@ -140,8 +139,9 @@ object MultitrackLivePreview {
             signal()
         }
         fun position(): Position {
-            val elapsed = if (playing && hasMix) SystemClock.elapsedRealtime() - heardAt else 0
-            val ms = heardFrame * 1000 / RATE + elapsed
+            // The audio thread samples the hardware playhead every block. Wall time
+            // also advances while paused or opening sources and would misplace a take.
+            val ms = heardFrame * 1000 / RATE
             val duration = project.durationMs
             return Position(if (project.loopPlayback) Math.floorMod(ms, duration) else ms.coerceAtMost(duration), playing)
         }
@@ -155,12 +155,12 @@ object MultitrackLivePreview {
 
         private suspend fun open(snapshot: MultitrackProject): Mix {
             val audible = audibleTracks(snapshot.tracks).mapTo(HashSet()) { it.id }
-            if (audible.isEmpty()) return Mix(snapshot.renderContent(), emptyList())
+            if (audible.isEmpty()) return Mix(emptyList())
             return MultitrackAudio.withSources(app, snapshot.copy(tracks = snapshot.tracks.filter { it.id in audible })) { inputs ->
                 val readers = mutableListOf<MultitrackRenderer.Reader>()
                 try {
                     inputs.forEach { currentCoroutineContext().ensureActive(); readers += MultitrackRenderer.reader(it) }
-                    Mix(snapshot.renderContent(), readers)
+                    Mix(readers)
                 } catch (failure: Throwable) { readers.forEach { runCatching { it.close() } }; throw failure }
             }
         }
@@ -200,7 +200,7 @@ object MultitrackLivePreview {
                 if (running) { track.pause(); running = false }
                 track.flush()
                 cursor = frame; baseFrame = frame; baseHead = head()
-                heardFrame = frame; heardAt = SystemClock.elapsedRealtime()
+                heardFrame = frame
             }
             try {
                 while (!closed) {
@@ -219,22 +219,22 @@ object MultitrackLivePreview {
                     if (!project.loopPlayback && cursor >= total) {
                         // Let the buffered tail play out, then stop at the end like the rendered player.
                         if (heard() >= total || !running) { restartAt(total); playing = false; ended = true; audio.abandonAudioFocusRequest(focus); publish() }
-                        else { heardFrame = heard(); heardAt = SystemClock.elapsedRealtime(); publish(); idle(10) }
+                        else { heardFrame = heard(); publish(); idle(10) }
                         continue
                     }
                     val count = minOf(BLOCK.toLong(), total - cursor).toInt()
                     samples.fill(0.0, 0, count * 2)
-                    for (reader in current.readers) reader.mix(cursor, count, samples)
+                    val levels = project.laneGains
+                    for (reader in current.readers) reader.mix(cursor, count, samples, levels[reader.laneId] ?: 1.0)
                     for (index in 0 until count * 2) output[index] = samples[index].coerceIn(-1.0, 1.0).toFloat()
                     if (!running) { track.play(); running = true }
                     track.write(output, 0, count * 2, AudioTrack.WRITE_BLOCKING)
                     cursor += count
                     // Loop playback wraps after the cycle's last frame.
                     if (project.loopPlayback && cursor >= total) cursor = 0
-                    // A position from the hardware head; the UI extrapolates between updates.
                     heardFrame = baseFrame + head() - baseHead
-                    heardAt = SystemClock.elapsedRealtime()
-                    if (heardAt - lastPublish >= PUBLISH_MS) { publish(); lastPublish = heardAt }
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastPublish >= PUBLISH_MS) { publish(); lastPublish = now }
                 }
             } catch (failure: Exception) {
                 if (!closed) { playing = false; onError(failure.message ?: "Live preview stopped") }

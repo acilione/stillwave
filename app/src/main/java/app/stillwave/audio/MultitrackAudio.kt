@@ -64,7 +64,7 @@ object MultitrackAudio {
                     try {
                         withDecoded(app, sources) { files ->
                             val coroutine = currentCoroutineContext()
-                            MultitrackRenderer.render(project.tracks.map { MultitrackRenderer.Input(it, files.getValue(it.recordingId)) },
+                            MultitrackRenderer.render(project.mixInputs(files),
                                 temporary, project.durationMs, checkCancelled = { coroutine.ensureActive() })
                         }
                         currentCoroutineContext().ensureActive()
@@ -100,9 +100,13 @@ object MultitrackAudio {
         app.ready.await()
         app.repository.withRecordings(project.tracks.map { it.recordingId }) { sources ->
             withDecoded(app, sources) { files ->
-                action(project.tracks.map { MultitrackRenderer.Input(it, files.getValue(it.recordingId)) })
+                action(project.mixInputs(files))
             }
         }
+    }
+
+    private fun MultitrackProject.mixInputs(files: Map<String, File>) = tracks.map {
+        MultitrackRenderer.Input(it, files.getValue(it.recordingId), laneGain(it.laneId))
     }
 
     private suspend fun <T> withDecoded(app: StillwaveApp, sources: List<Recording>, action: suspend (Map<String, File>) -> T): T {

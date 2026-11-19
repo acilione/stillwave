@@ -8,7 +8,7 @@ Each clip references an original library recording. Adding recordings creates se
 
 The timeline displays the waveform of each clip's source section. Stereo waveforms show the louder channel. Waveform overviews load in the background and are cached; long recordings use bounded sampling, so the overview is not a sample-accurate meter. Zoom in and use the timeline view control for closer positioning. Drag a clip left or right to move it; the position previews while dragging and saves on release. Canceling a gesture leaves the saved position unchanged. A normal project grows when a moved clip needs more room; a loop project's cycle stays fixed and material past its end is excluded. Repeating clips shift their phase. Clip editing is disabled during a project take.
 
-Tap a waveform to select a clip and place the **white cut cursor**, or drag the white slider below **Cut position**. The slider works before playback is prepared and supports accessibility adjustment. **Cut position** also accepts an exact time; all three controls set the same cursor. **Split** divides the selected clip there into two independently movable pieces on the same track. Select overlapping or very small pieces from the clip selector above the editing buttons. The red line and separate playback slider control playback of the prepared mix.
+Tap a waveform to select a clip and place the **white cut cursor**, or drag the slider below **Cut position**. You can also enter an exact time. Tapping an overlap shows the clips under your finger, with their clip numbers and source ranges. Choose one to edit or drag it. **Split** divides the selected clip at the cut cursor. The red line shows the playback position.
 
 **Trim** changes the source From–To range. Trimming the beginning keeps the remaining sound at the same absolute time. **Position / name** changes the clip's name, source range, and exact timeline position. Times accept seconds, `mm:ss.SSS`, or `hh:mm:ss.SSS`. Clip names do not rename library recordings.
 
@@ -18,7 +18,7 @@ To remove an internal section, split at its start and end, select the middle pie
 
 Splitting a repeating clip first turns its repetitions across the project into finite pieces, including partial pieces at the beginning/end, then applies the cut. This keeps the existing cycle instead of repeating the shorter halves. A split that would exceed 128 clips is rejected; use a shorter project or a longer repeating section. Trimming an unsplit repeating clip changes its repeated source range.
 
-The selected clip has volume from 0% to 200%, **Mute**, **Solo**, and **Repeat clip**. Solo makes the chosen clips audible while excluding other clips; a muted clip remains silent even if Solo is enabled. Repeat clip loops its From–To section through the project. Position acts as a phase offset, wrapping around the beginning as needed.
+Open **Mixer** in the project header to see all track volumes together. Release a slider to apply its level. Each track slider adjusts every clip on that track and preserves their relative levels. Play or pause from the mixer to hear the result. Expand a track's clip options to adjust individual clips. **Mute clip** silences that clip. **Solo clip** lets you listen to the soloed clips together. Muted clips stay silent. **Repeat clip** repeats the clip's From–To section across the project, with its position setting the loop phase.
 
 ## Listen and save
 
@@ -26,7 +26,7 @@ The selected clip has volume from 0% to 200%, **Mute**, **Solo**, and **Repeat c
 
 **Background player** prepares a private WAV mix, then starts normal background playback with lock-screen controls. The playhead can seek within the prepared mix. Resuming an unchanged loaded mix reuses it immediately, without waiting for source decoding or waveform loading. Changes to levels, mute, solo, source ranges, position, or project duration require another preparation before they are heard. The previous mix can continue playing during preparation. Longer projects or more tracks take more time and storage; preparation can be cancelled. AAC sources also need decoding on their first use or after their decoded cache is evicted.
 
-This version uses prepared mixes rather than a live mixer with immediate effects or guaranteed seamless changes between mixes. It does not route live microphone input back to the headphones. Use the recording editor to make reverse, speed, or other window edits, save the resulting file, then add that file as a track.
+Use the recording editor to make reverse, speed, or other window edits, save the resulting file, then add that file as a track.
 
 **Save mix to library** asks for a name and saves a new **48,000 Hz, 16-bit stereo WAV**. Different source sample rates are converted for mixing; mono sources feed both stereo channels. If combined levels would clip, the whole mix is reduced uniformly while keeping the relative track levels. A silent or all-muted project exports silence.
 

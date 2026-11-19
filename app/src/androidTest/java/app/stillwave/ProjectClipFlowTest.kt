@@ -122,6 +122,32 @@ class ProjectClipFlowTest {
         } finally { output.delete() }
     }
 
+    @Test fun mixerChangesTwoIndependentLevelsWithoutChangingTimelineSelection() {
+        val first = project.tracks.single()
+        playbackMain { vm.studio.add(listOf(checkNotNull(source))) }
+        compose.waitUntil(10_000) { project.tracks.size == 2 }
+        val second = project.tracks.last()
+        compose.onNodeWithText("Mixer").performClick()
+        compose.onNodeWithTag("lane-volume-${first.laneId}").performSemanticsAction(SemanticsActions.SetProgress) { it(.5f) }
+        compose.onNodeWithTag("lane-volume-${second.laneId}").performSemanticsAction(SemanticsActions.SetProgress) { it(1.5f) }
+        compose.waitUntil(10_000) { project.laneGain(first.laneId) == .5 && project.laneGain(second.laneId) == 1.5 }
+        compose.onNodeWithContentDescription("Close mixer").performClick()
+        compose.onNodeWithTag("project-choose-clip").assertTextContains("Clip 1", substring = true)
+        val saved = runBlocking { MultitrackStore(File(app.filesDir, "projects")).load().single { it.id == project.id } }
+        assertEquals(mapOf(first.laneId to .5, second.laneId to 1.5), saved.laneGains)
+        assertTrue(saved.tracks.all { it.gain == 1.0 })
+        // Both halves still pass through the same track fader after splitting.
+        val split = splitProjectClip(saved, first.id, 2000)
+        val preview = runBlocking { MultitrackAudio.prepare(app, split) }
+        val info = WavFile.info(preview.file)
+        val pcm = ByteBuffer.wrap(preview.file.readBytes(), info.dataOffset.toInt(), info.dataBytes.toInt())
+            .order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        assertEquals(8192, pcm.get(0).toInt())
+        assertEquals(16384, pcm.get(96000 * 2).toInt())
+        val changed = split.copy(laneGains = mapOf(first.laneId to 0.0))
+        assertNotEquals(preview.identity, runBlocking { MultitrackAudio.prepare(app, changed) }.identity)
+    }
+
     @Test fun trimDuplicateMoveBetweenTracksAndUndoPersistWithoutChangingSource() {
         splitAt("1")
         val right = project.tracks.last().id

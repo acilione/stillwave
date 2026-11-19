@@ -40,8 +40,10 @@ data class MultitrackProject(
     val durationMs: Long = 10_000,
     val loopPlayback: Boolean = false,
     val tracks: List<MultitrackTrack> = emptyList(),
-    val laneOrder: List<String> = tracks.map { it.laneId }.distinct()
+    val laneOrder: List<String> = tracks.map { it.laneId }.distinct(),
+    val laneGains: Map<String, Double> = emptyMap()
 ) {
+    fun laneGain(laneId: String): Double = laneGains[laneId] ?: 1.0
     val lanes get(): Map<String, List<MultitrackTrack>> {
         val groups = tracks.groupBy { it.laneId }
         return (laneOrder + groups.keys).distinct().mapNotNull { id -> groups[id]?.let { id to it } }.toMap()
@@ -52,6 +54,7 @@ data class MultitrackProject(
         title.isBlank() || title.length > 160 -> "Enter a project name of 1 to 160 characters"
         durationMs !in 1..MAX_MULTITRACK_DURATION_MS -> "Project duration must be between 1 ms and 6 hours"
         lanes.size > MAX_MULTITRACK_TRACKS -> "A project supports up to $MAX_MULTITRACK_TRACKS tracks"
+        laneGains.size > MAX_MULTITRACK_TRACKS || laneGains.values.any { !it.isFinite() || it !in 0.0..2.0 } -> "Invalid track volume"
         tracks.size > MAX_MULTITRACK_CLIPS -> "A project supports up to $MAX_MULTITRACK_CLIPS clips"
         tracks.map { it.id }.distinct().size != tracks.size -> "Duplicate track identity"
         tracks.any { it.error() != null } -> tracks.firstNotNullOf { it.error() }
@@ -64,7 +67,9 @@ internal fun isProjectId(id: String): Boolean = runCatching { UUID.fromString(id
 /** One definition of PCM identity for both cached mixes and resuming an already loaded preview. */
 internal fun MultitrackProject.renderContent(): MultitrackProject = copy(
     title = "_", createdAt = 0, updatedAt = 0, loopPlayback = false,
-    tracks = tracks.map { it.copy(title = "", laneId = it.id) }, laneOrder = tracks.map { it.id }
+    // Only the level of the bus routed to each clip affects its samples.
+    tracks = tracks.map { it.copy(title = "", laneId = laneGain(it.laneId).toString()) },
+    laneOrder = emptyList(), laneGains = emptyMap()
 )
 
 /** Muted tracks never become audible through Solo. */

@@ -76,6 +76,10 @@ class StudioController(private val app: StillwaveApp, private val scope: Corouti
     fun track(id: String, transform: (MultitrackTrack) -> MultitrackTrack) = update { project ->
         project.copy(tracks = project.tracks.map { if (it.id == id) transform(it) else it })
     }
+    fun setLaneGain(id: String, gain: Double) = update { project ->
+        if (project.tracks.none { it.laneId == id }) project
+        else project.copy(laneGains = if (gain == 1.0) project.laneGains - id else project.laneGains + (id to gain))
+    }
     private fun editClips(done: (Boolean) -> Unit = {}, transform: (MultitrackProject) -> MultitrackProject) {
         val targetId = projectId.value ?: run { done(false); return }
         val queued = edits.trySend {
@@ -116,7 +120,9 @@ class StudioController(private val app: StillwaveApp, private val scope: Corouti
         if (edit.projectId != projectId.value) return
         editClips(done = { if (it) undo.value = null }) { current ->
             check(current.tracks == edit.after.tracks && current.durationMs == edit.after.durationMs) { "The project has changed since this edit" }
-            current.copy(tracks = edit.before.tracks, durationMs = edit.before.durationMs, laneOrder = edit.before.laneOrder)
+            val restoredLevels = edit.before.laneGains.filterKeys { it !in current.laneOrder }
+            current.copy(tracks = edit.before.tracks, durationMs = edit.before.durationMs, laneOrder = edit.before.laneOrder,
+                laneGains = restoredLevels + current.laneGains.filterKeys { it in edit.before.laneOrder })
         }
     }
     fun add(recordings: List<Recording>) = editClips { project ->

@@ -51,6 +51,7 @@ import java.util.UUID
     var discard by rememberSaveable { mutableStateOf(false) }
     var selectedClip by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
     var cutCursor by rememberSaveable(projectId) { mutableLongStateOf(0) }
+    var mixerOpen by rememberSaveable(projectId) { mutableStateOf(false) }
     LaunchedEffect(project?.id, project?.durationMs) {
         project?.let { cutCursor = cutCursor.coerceIn(0, it.durationMs) }
     }
@@ -69,6 +70,7 @@ import java.util.UUID
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             ActionIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back from multitrack", studio::back)
             Text(if (projectId == null) "Multitrack & loops" else project?.title ?: "Project", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (project?.tracks?.isNotEmpty() == true) TextButton({ mixerOpen = true }) { Text("Mixer") }
             if (project != null && !(capture.active && capture.projectId == projectId)) ActionIcon(Icons.Outlined.Tune, "Project settings", { editProject = true })
         }
         val current = project
@@ -105,6 +107,8 @@ import java.util.UUID
             }
             val waveforms by rememberProjectWaveforms(vm.app, current, all)
             val selected = current.tracks.firstOrNull { it.id == selectedClip }
+            if (mixerOpen) ProjectMixer(current, playing, taking, { studio.play() },
+                setLaneGain = studio::setLaneGain, update = studio::track, dismiss = { mixerOpen = false })
             LazyColumn(Modifier.weight(1f).testTag("studio-tracks"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     TrackTimeline(current, position, enabled = !taking, waveforms = waveforms, selectedId = selectedClip, cursorMs = cutCursor,
@@ -219,7 +223,6 @@ import java.util.UUID
 
 @Composable private fun TrackCard(track: MultitrackTrack, missing: Boolean, recording: Boolean,
     update: ((MultitrackTrack) -> MultitrackTrack) -> Unit, edit: () -> Unit, remove: () -> Unit) {
-    var volume by remember(track.id, track.gain) { mutableFloatStateOf(track.gain.toFloat()) }
     Card(Modifier.fillMaxWidth().testTag("track-${track.id}"), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,16 +233,8 @@ import java.util.UUID
                 IconButton(edit, enabled = !recording) { Icon(Icons.Outlined.Edit, "Edit clip ${track.title}") }
                 IconButton(remove, enabled = !recording) { Icon(Icons.Outlined.Close, "Remove clip ${track.title}") }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(track.muted, { update { it.copy(muted = !it.muted) } }, label = { Text("Mute") })
-                FilterChip(track.solo, { update { it.copy(solo = !it.solo) } }, label = { Text("Solo") })
-                FilterChip(track.loop, { update { it.copy(loop = !it.loop) } }, label = { Text("Repeat clip") }, enabled = !recording)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${(volume * 100).toInt()}%", Modifier.width(52.dp), style = MaterialTheme.typography.labelMedium)
-                Slider(volume, { volume = it }, valueRange = 0f..2f, onValueChangeFinished = { update { it.copy(gain = volume.toDouble()) } },
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "Volume for ${track.title}" })
-            }
+            ClipMixOptions(track, recording, update)
+            ClipVolume(track) { gain -> update { it.copy(gain = gain) } }
         }
     }
 }

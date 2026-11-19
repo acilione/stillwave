@@ -127,6 +127,32 @@ class TrackTimelineTest {
         }
     }
 
+    @Test fun tappingCompleteOverlapLetsEitherClipBeChosenAndDragged() {
+        val second = track.copy(id = "same-lane-copy")
+        var project by mutableStateOf(initial.copy(tracks = listOf(track, second)))
+        var selected by mutableStateOf(track.id)
+        var cut = 0L
+        val moves = mutableListOf<String>()
+        compose.setContent { StillwaveTheme {
+            TrackTimeline(project, 0, true, selectedId = selected, select = { id, time -> selected = id; cut = time }) { id, offset, done ->
+                moves += id
+                project = movedTrackProject(project, id, offset)
+                done(true)
+            }
+        } }
+        for (id in listOf(second.id, track.id, second.id)) {
+            lane().performTouchInput { click(Offset(width * .25f, centerY)) }
+            compose.onNodeWithTag("overlap-$id").performClick()
+            compose.runOnIdle { assertEquals(id, selected); assertTrue(cut in 495..505); assertTrue(moves.isEmpty()) }
+        }
+        lane().performTouchInput { swipe(Offset(width * .25f, centerY), Offset(width * .60f, centerY)) }
+        compose.runOnIdle {
+            assertEquals(listOf(second.id), moves)
+            assertEquals(0L, project.tracks.first().offsetMs)
+            assertTrue(project.tracks.last().offsetMs > 0)
+        }
+    }
+
     @Test fun verticalGestureOnLaneStillScrollsItsParent() {
         lateinit var scroll: ScrollState
         val project = initial.copy(tracks = List(16) { track.copy(id = "track-$it", laneId = "lane-$it") })

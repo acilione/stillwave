@@ -2,9 +2,12 @@ package app.stillwave.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -70,6 +73,7 @@ import kotlin.math.roundToLong
     select: (String, Long) -> Unit, dragActive: (Boolean) -> Unit, move: (String, Long, (Boolean) -> Unit) -> Unit) {
     var preview by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var pressedId by remember { mutableStateOf<String?>(null) }
+    var pickAt by rememberSaveable { mutableStateOf<Long?>(null) }
     val pending = remember { mutableStateMapOf<String, Long>() }
     val requests = remember { mutableMapOf<String, Long>() }
     val latestClips by rememberUpdatedState(clips)
@@ -79,8 +83,9 @@ import kotlin.math.roundToLong
     val latestDragActive by rememberUpdatedState(dragActive)
     val latestSelected by rememberUpdatedState(selectedId)
     fun offset(clip: MultitrackTrack) = preview?.takeIf { it.first == clip.id }?.second ?: pending[clip.id] ?: clip.offsetMs
-    fun target(time: Long): MultitrackTrack? {
-        val hits = latestClips.filter { it.loop || time >= offset(it) && time < offset(it) + it.sourceDurationMs }
+    fun hitsAt(time: Long) = latestClips.filter { it.loop || time >= offset(it) && time < offset(it) + it.sourceDurationMs }
+    fun dragTarget(time: Long): MultitrackTrack? {
+        val hits = hitsAt(time)
         return hits.firstOrNull { it.id == latestSelected } ?: hits.lastOrNull() ?: latestClips.singleOrNull()
     }
     fun commit(clip: MultitrackTrack, next: Long) {
@@ -91,7 +96,7 @@ import kotlin.math.roundToLong
     LaunchedEffect(clips.map { it.id to it.offsetMs }) {
         pending.keys.toList().forEach { id -> if (clips.none { it.id == id } || clips.any { it.id == id && it.offsetMs == pending[id] }) pending.remove(id) }
     }
-    LaunchedEffect(enabled) { if (!enabled) { preview = null; latestDragActive(false) } }
+    LaunchedEffect(enabled) { if (!enabled) { preview = null; pickAt = null; latestDragActive(false) } }
     DisposableEffect(Unit) { onDispose { latestDragActive(false) } }
     val focused = clips.firstOrNull { it.id == selectedId } ?: clips.first()
     val color = when (index % 3) { 0 -> Lime; 1 -> Coral; else -> MaterialTheme.colorScheme.onSurfaceVariant }
@@ -120,11 +125,14 @@ import kotlin.math.roundToLong
             }
             .pointerInput(enabled, start, span) {
                 if (enabled) detectTapGestures(onPress = { point ->
-                    pressedId = target((start + point.x.toDouble() / size.width * span).toLong())?.id
+                    pressedId = dragTarget((start + point.x.toDouble() / size.width * span).toLong())?.id
                     try { tryAwaitRelease() } finally { pressedId = null }
                 }) { point ->
-                    val time = (start + point.x.toDouble() / size.width * span).toLong().coerceIn(0, latestProject.durationMs)
-                    (target(time) ?: latestClips.firstOrNull { it.id == latestSelected } ?: latestClips.firstOrNull())?.let { latestSelect(it.id, time) }
+                    val time = (start + point.x.toDouble() / size.width * span).toLong()
+                    val hits = hitsAt(time)
+                    if (hits.size > 1) pickAt = time
+                    else (hits.singleOrNull() ?: latestClips.firstOrNull { it.id == latestSelected } ?: latestClips.firstOrNull())
+                        ?.let { latestSelect(it.id, time.coerceIn(0, latestProject.durationMs)) }
                 }
             }
             .pointerInput(clips.map { listOf(it.id, it.sourceStartMs, it.sourceEndMs, it.loop) }, enabled, start, span) {
@@ -135,7 +143,7 @@ import kotlin.math.roundToLong
                 try { detectHorizontalDragGestures(
                     onDragStart = { point ->
                         val time = (start + point.x.toDouble() / size.width * span).toLong()
-                        clip = latestClips.firstOrNull { it.id == pressedId } ?: target(time)
+                        clip = latestClips.firstOrNull { it.id == pressedId } ?: dragTarget(time)
                         clip?.let {
                             origin = offset(it); delta = 0.0
                             preview = it.id to origin; latestDragActive(true)
@@ -187,7 +195,7 @@ import kotlin.math.roundToLong
                     while (px < right) {
                         val from = start + px.toDouble() / size.width * span
                         val to = start + minOf(px + spacing, right).toDouble() / size.width * span
-                        val peak = clipPeak(trace, clip, at, from, to) * clip.gain.toFloat()
+                        val peak = clipPeak(trace, clip, at, from, to) * (clip.gain * project.laneGain(clip.laneId)).toFloat()
                         val height = (peak.coerceIn(0f, 1f) * (size.height - 18.dp.toPx()) / 2).coerceAtLeast(0.5.dp.toPx())
                         drawLine(color.copy(alpha = if (clip.muted) 0.3f else 0.95f), Offset(px, size.height / 2 - height), Offset(px, size.height / 2 + height), 1.dp.toPx())
                         px += spacing
@@ -200,6 +208,24 @@ import kotlin.math.roundToLong
         }
         if (clips.any { waveforms[it.id]?.loading == true }) Text("Loading waveform…", color = Muted, style = MaterialTheme.typography.labelSmall)
         else if (clips.any { waveforms[it.id]?.error != null }) Text("Waveform unavailable for a source clip", color = Coral, style = MaterialTheme.typography.labelSmall)
+    }
+    pickAt?.let { time ->
+        val hits = hitsAt(time)
+        if (hits.isEmpty() || !enabled) LaunchedEffect(Unit) { pickAt = null }
+        else AlertDialog(onDismissRequest = { pickAt = null }, title = { Text("Select overlapping clip") },
+            text = {
+                LazyColumn {
+                    items(hits, key = { it.id }) { clip ->
+                        ListItem(headlineContent = { Text("Clip ${project.tracks.indexOf(clip) + 1} · ${clip.title}") },
+                            supportingContent = { Text("Source ${timestamp(clip.sourceStartMs)}–${timestamp(clip.sourceEndMs)}") },
+                            leadingContent = { RadioButton(clip.id == selectedId, onClick = null) },
+                            modifier = Modifier.testTag("overlap-${clip.id}").clickable {
+                                select(clip.id, time.coerceIn(0, project.durationMs))
+                                pickAt = null
+                            })
+                    }
+                }
+            }, confirmButton = { TextButton({ pickAt = null }) { Text("Cancel") } })
     }
 }
 

@@ -1,0 +1,1 @@
+Adjust track volumes together in the multitrack Mixer. Expand a track for individual clip levels, mute, solo, and repeat. Tap an overlap to choose the clip you want to edit. Live playback also keeps the correct playhead position when resuming after a pause.

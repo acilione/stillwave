@@ -56,7 +56,9 @@ class MultitrackStore(private val directory: File) {
     private fun write(project: MultitrackProject): MultitrackProject {
         require(project.error() == null) { project.error().orEmpty() }
         check(directory.isDirectory || directory.mkdirs()) { "Could not open project storage" }
-        val saved = project.copy(title = project.title.trim(), updatedAt = System.currentTimeMillis(), laneOrder = project.lanes.keys.toList())
+        val laneIds = project.lanes.keys
+        val saved = project.copy(title = project.title.trim(), updatedAt = System.currentTimeMillis(), laneOrder = laneIds.toList(),
+            laneGains = project.laneGains.filter { (id, gain) -> id in laneIds && gain != 1.0 })
         val atomic = AtomicFile(file(saved.id))
         val stream = atomic.startWrite()
         try { stream.write(MultitrackJson.encode(saved).toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
@@ -116,7 +118,8 @@ class MultitrackStore(private val directory: File) {
 /** Shared with durable background-export snapshots. */
 object MultitrackJson {
     fun encode(project: MultitrackProject): JSONObject = JSONObject()
-        .put("version", 2).put("id", project.id).put("title", project.title)
+        .put("version", if (project.laneGains.isEmpty()) 2 else 3).put("id", project.id).put("title", project.title)
+        .apply { if (project.laneGains.isNotEmpty()) put("laneGains", JSONObject(project.laneGains.toSortedMap())) }
         .put("createdAt", project.createdAt).put("updatedAt", project.updatedAt)
         .put("durationMs", project.durationMs).put("loopPlayback", project.loopPlayback)
         .put("laneOrder", JSONArray(project.lanes.keys.toList()))
@@ -128,14 +131,17 @@ object MultitrackJson {
         } })
 
     fun decode(json: JSONObject): MultitrackProject {
-        require(json.getInt("version") in 1..2) { "Unsupported project version" }
+        require(json.getInt("version") in 1..3) { "Unsupported project version" }
         val values = json.getJSONArray("tracks")
         require(values.length() <= MAX_MULTITRACK_CLIPS)
         val laneOrder = json.optJSONArray("laneOrder")
         require(laneOrder == null || laneOrder.length() <= MAX_MULTITRACK_TRACKS)
+        val levels = json.optJSONObject("laneGains")
+        require(levels == null || levels.length() <= MAX_MULTITRACK_TRACKS)
         return MultitrackProject(id = json.getString("id"), title = json.getString("title"),
             createdAt = json.getLong("createdAt"), updatedAt = json.getLong("updatedAt"),
             durationMs = json.getLong("durationMs"), loopPlayback = json.getBoolean("loopPlayback"),
+            laneGains = levels?.let { obj -> obj.keys().asSequence().associateWith { obj.getDouble(it) } }.orEmpty(),
             tracks = (0 until values.length()).map { index ->
                 val value = values.getJSONObject(index)
                 MultitrackTrack(id = value.getString("id"), recordingId = value.getString("recordingId"),

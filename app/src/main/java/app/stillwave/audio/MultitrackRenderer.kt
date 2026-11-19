@@ -30,7 +30,7 @@ object MultitrackRenderer {
     private const val TAPS = RADIUS * 2
     private const val PHASES = 1024
 
-    data class Input(val track: MultitrackTrack, val wavFile: File)
+    data class Input(val track: MultitrackTrack, val wavFile: File, val laneGain: Double = 1.0)
     data class Result(val durationMs: Long, val peak: Double, val appliedGain: Double)
 
     fun render(inputs: List<Input>, destination: File, durationMs: Long,
@@ -117,6 +117,8 @@ object MultitrackRenderer {
     /** Two cached adjacent blocks retain FIR neighbours across each source block boundary. */
     internal class Reader(input: Input, private val info: WavFile.Info, private val coefficients: DoubleArray?) : Closeable {
         private val track = input.track
+        val laneId = track.laneId
+        private val savedLaneGain = input.laneGain
         private val first = track.sourceStartMs * info.rate / 1000
         private val last = if (track.sourceEndMs == info.durationMs) info.dataBytes / info.frameSize else track.sourceEndMs * info.rate / 1000
         private val sourceFrames = last - first
@@ -132,10 +134,12 @@ object MultitrackRenderer {
         private val window = if (coefficients == null) null else DoubleArray((FRAMES_PER_BLOCK + TAPS) * info.channels)
         private var windowBlock = -1L
 
-        fun mix(startFrame: Long, count: Int, output: DoubleArray) {
+        fun mix(startFrame: Long, count: Int, output: DoubleArray, laneGain: Double = savedLaneGain) {
+            val gain = track.gain * laneGain
+            if (gain == 0.0) return
             if (!track.loop && (startFrame + count <= timelineOffset || (startFrame - timelineOffset) * ratio >= sourceFrames)) return
             if (coefficients == null) {
-                mixNative(startFrame, count, output)
+                mixNative(startFrame, count, output, gain)
                 return
             }
             val sourceWindow = checkNotNull(window)
@@ -175,13 +179,13 @@ object MultitrackRenderer {
                         right += sourceWindow[sampleOffset++] * coefficient
                     }
                 }
-                output[index * 2] += left * track.gain
-                output[index * 2 + 1] += right * track.gain
+                output[index * 2] += left * gain
+                output[index * 2 + 1] += right * gain
             }
         }
 
         /** At the output rate there is no fractional position or FIR phase to calculate. */
-        private fun mixNative(startFrame: Long, count: Int, output: DoubleArray) {
+        private fun mixNative(startFrame: Long, count: Int, output: DoubleArray, gain: Double) {
             for (index in 0 until count) {
                 var position = startFrame + index - timelineOffset
                 if (track.loop) position = Math.floorMod(position, sourceFrames)
@@ -192,8 +196,8 @@ object MultitrackRenderer {
                 val frame = first + position
                 val slot = sourceBlock(frame)
                 val offset = ((frame % FRAMES_PER_BLOCK) * info.channels).toInt()
-                val left = samples[slot][offset] * track.gain
-                val right = if (info.channels == 1) left else samples[slot][offset + 1] * track.gain
+                val left = samples[slot][offset] * gain
+                val right = if (info.channels == 1) left else samples[slot][offset + 1] * gain
                 output[index * 2] += left
                 output[index * 2 + 1] += right
             }

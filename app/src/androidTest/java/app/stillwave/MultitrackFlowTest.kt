@@ -119,7 +119,7 @@ class MultitrackFlowTest {
         compose.onNodeWithTag("project-clip-options").performScrollToNode(hasTestTag("choose-clip-${track.id}"))
         compose.onNodeWithTag("choose-clip-${track.id}").performClick()
         compose.onNodeWithTag("studio-tracks").performScrollToNode(hasTestTag("track-${track.id}"))
-        compose.onNode(hasText("Mute", substring = false) and hasAnyAncestor(hasTestTag("track-${track.id}"))).performClick()
+        compose.onNode(hasText("Mute clip", substring = false) and hasAnyAncestor(hasTestTag("track-${track.id}"))).performClick()
         compose.waitUntil(10_000) { vm.studio.project.value?.tracks?.firstOrNull { it.id == track.id }?.muted == true }
         compose.onNodeWithContentDescription("Edit clip ${track.title}").performScrollTo().performClick()
         compose.onNodeWithText("Clip name").performTextReplacement("Renamed guitar")
@@ -249,6 +249,14 @@ class MultitrackFlowTest {
         assertEquals(true, playbackMain { PlaybackService.projectPosition(project.id)?.playing })
         playbackMain { vm.studio.play() }
         playbackAwait { !vm.studio.live.value.playing }
+        playbackMain { vm.studio.seek(500) }
+        playbackAwait { vm.studio.live.value.positionMs == 500L }
+        SystemClock.sleep(600)
+        val resumedAt = playbackMain {
+            vm.studio.play()
+            checkNotNull(PlaybackService.projectPosition(project.id)).positionMs
+        }
+        assertTrue("Resumed at $resumedAt ms after pausing at 500 ms", resumedAt in 500L..650L)
         playbackMain { vm.studio.back() }
         playbackAwait { vm.studio.live.value.projectId == null }
     }
