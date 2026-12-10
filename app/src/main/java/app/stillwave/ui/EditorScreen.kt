@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,7 +52,8 @@ import kotlinx.coroutines.withContext
     var checkpointToEdit by remember { mutableStateOf<Checkpoint?>(null) }
     val source = recording
     if (source == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
-    val position = if (playback.recordingId == id) playback.positionMs.coerceIn(0, source.durationMs) else 0L
+    var scrubPosition by remember(id) { mutableStateOf<Long?>(null) }
+    val position = scrubPosition ?: if (playback.recordingId == id) playback.positionMs.coerceIn(0, source.durationMs) else 0L
     val peaks by produceState(emptyList<Float>(), id) {
         value = withContext(Dispatchers.IO) {
             try { vm.app.repository.withRecording(source.id) { current -> EditorAudioSource.withWav(vm.app, current) { WavFile.peaks(it) } } }
@@ -83,8 +86,28 @@ import kotlinx.coroutines.withContext
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                     Column(Modifier.padding(18.dp)) {
-                        Waveform(peaks, Modifier.fillMaxWidth().height(88.dp), if (source.durationMs > 0) position.toFloat() / source.durationMs else 0f)
-                        Slider(value = position.toFloat(), onValueChange = { vm.seek(source, it.toLong()) }, valueRange = 0f..source.durationMs.coerceAtLeast(1).toFloat())
+                        val seekRange = 0f..source.durationMs.coerceAtLeast(1).toFloat()
+                        val seek: (Float) -> Unit = { value ->
+                            val target = value.toLong().coerceIn(0, source.durationMs)
+                            scrubPosition = target
+                            vm.seek(source, target)
+                        }
+                        val finishSeek = { scrubPosition = null }
+                        Slider(
+                            value = position.toFloat(), onValueChange = seek, onValueChangeFinished = finishSeek,
+                            valueRange = seekRange, enabled = source.durationMs > 0,
+                            modifier = Modifier.fillMaxWidth().height(88.dp).semantics { contentDescription = "Seek on waveform" },
+                            thumb = {},
+                            track = {
+                                val direction = LocalLayoutDirection.current
+                                Waveform(peaks, Modifier.fillMaxSize().graphicsLayer(
+                                    scaleX = if (direction == LayoutDirection.Rtl) -1f else 1f
+                                ), position / seekRange.endInclusive)
+                            }
+                        )
+                        Slider(value = position.toFloat(), onValueChange = seek, onValueChangeFinished = finishSeek,
+                            valueRange = seekRange, enabled = source.durationMs > 0,
+                            modifier = Modifier.semantics { contentDescription = "Playback position" })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(timestamp(position), color = Lime, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
                             Text(timestamp(source.durationMs), color = Muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)

@@ -1,7 +1,11 @@
 package app.stillwave
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.stillwave.audio.WavFile
 import app.stillwave.data.*
@@ -39,6 +43,41 @@ class EditorEffectsTest {
         compose.waitUntil(5000) { compose.onAllNodesWithText(source.title).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(source.title).performClick()
         compose.onNodeWithText("Edit recording").assertIsDisplayed()
+    }
+
+    @Test fun waveformAndSliderSeekTheSameRecordingDuringTapsAndDrags() {
+        openEditor()
+        val vm = playbackMain { ViewModelProvider(compose.activity)[AppViewModel::class.java] }
+        val wave = compose.onNodeWithContentDescription("Seek on waveform").performScrollTo()
+        val slider = compose.onNodeWithContentDescription("Playback position")
+        fun positionOf(control: SemanticsNodeInteraction) =
+            control.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
+
+        wave.performTouchInput { click(Offset(width * .75f, centerY)) }
+        compose.waitUntil(5000) { vm.playback.value.recordingId == source.id && vm.playback.value.positionMs > 0 }
+        val tapped = vm.playback.value.positionMs
+        assertTrue("Three-quarter waveform tap sought to $tapped of ${source.durationMs} ms", tapped in 2880..3120)
+        assertFalse(vm.playback.value.playing)
+        assertEquals(positionOf(wave), positionOf(slider))
+
+        wave.performTouchInput { down(Offset(width * .75f, centerY)); moveTo(Offset(width * .25f, centerY)) }
+        compose.waitUntil(5000) { positionOf(slider) in 900..1150 }
+        assertEquals(positionOf(wave), positionOf(slider))
+        wave.performTouchInput { up() }
+        compose.waitUntil(5000) { vm.playback.value.positionMs in 900..1150 }
+
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(2000f) }
+        compose.waitUntil(5000) { vm.playback.value.positionMs == 2000L && positionOf(wave) == 2000L }
+        compose.onNodeWithText(" Play original").performClick()
+        compose.waitUntil(5000) { vm.playback.value.playing }
+        runBlocking {
+            val soughtWhilePlaying = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5000) { vm.playback.first { it.playing && it.positionMs in 150..1200 } }
+            }
+            wave.performTouchInput { click(Offset(width * .10f, centerY)) }
+            soughtWhilePlaying.await()
+        }
+        playbackMain { vm.pausePlayback() }
     }
 
     @Test fun windowEffectsPersistAndSaveSeparatelyOrInFullAudio() {

@@ -227,12 +227,15 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             check(dao.get(recording.id) != null) { "Recording no longer exists" }
             if (request != playbackCommand) return@runAction
             val item = player.currentMediaItem
+            val target = position.coerceIn(0, recording.durationMs)
             if (item?.mediaId != recording.id || item.mediaMetadata.extras?.getString(PlaybackService.WINDOW_ID) != null) {
                 EditPreviewCache.pending(null)
                 player.repeatMode = Player.REPEAT_MODE_OFF
-                player.setMediaItem(playbackItem(recording)); player.prepare()
+                player.setMediaItem(playbackItem(recording), target)
+                player.prepare()
+            } else {
+                player.seekTo(target)
             }
-            player.seekTo(position.coerceIn(0, recording.durationMs))
         }
     }
     private fun playbackItem(recording: Recording, window: CutWindow? = null, preview: EditPreviewCache.Preview? = null): MediaItem {
